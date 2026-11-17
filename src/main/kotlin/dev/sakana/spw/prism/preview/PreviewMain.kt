@@ -27,9 +27,14 @@ private const val UNFOCUSED_FPS = 15
 
 /** How long (ns) before each deadline the loop spins instead of parking. */
 private const val SPIN_WINDOW_NS = 2_000_000L
+
+/** Guard so the process-wide timer resolution only gets raised once. */
+private var timerResolutionRaised = false
 enum class FrameMode(val label: String) {
     LOW("30"),
     SIXTY("60"),
+    HIGH_90("90"),
+    HIGH_120("120"),
     AUTO("自动"),
 }
 
@@ -101,11 +106,37 @@ class SpectrumController(
         displayHz = if (screen in 24..360) screen else 60
     }
 
+    /**
+     * Windows schedules sleeps on a ~15.6 ms quantum by default, which makes 90/120 fps
+     * impossible to hit; raising it to 1 ms costs a little idle power on the machine but is
+     * what a media application is expected to do.
+     */
+    private fun raiseTimerResolution() {
+        if (timerResolutionRaised) return
+        timerResolutionRaised = true
+        runCatching {
+            val arena = java.lang.foreign.Arena.ofAuto()
+            val linker = java.lang.foreign.Linker.nativeLinker()
+            val winmm = java.lang.foreign.SymbolLookup.libraryLookup("winmm", arena)
+            val handle = linker.downcallHandle(
+                winmm.find("timeBeginPeriod").orElseThrow { IllegalStateException("winmm") },
+                java.lang.foreign.FunctionDescriptor.of(
+                    java.lang.foreign.ValueLayout.JAVA_INT,
+                    java.lang.foreign.ValueLayout.JAVA_INT,
+                ),
+            )
+            handle.invokeExact(1) as Int
+        }
+    }
+
     fun applyMode(value: FrameMode) {
+        raiseTimerResolution()
         mode = value
         targetFps = when (value) {
             FrameMode.LOW -> 30
             FrameMode.SIXTY -> 60
+            FrameMode.HIGH_90 -> 90
+            FrameMode.HIGH_120 -> 120
             FrameMode.AUTO -> displayHz.coerceAtMost(165)
         }
     }
@@ -275,8 +306,11 @@ class SpectrumController(
         while (running.get()) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0L) return true
-            if (remaining > SPIN_WINDOW_NS) {
-                Thread.sleep((remaining - SPIN_WINDOW_NS) / 1_000_000L)
+            // Spin only a fraction of the remaining time: at 120 fps a fixed 2 ms window
+            // would burn a quarter of the core.
+            val spin = minOf(SPIN_WINDOW_NS, remaining / 8).coerceAtLeast(300_000L)
+            if (remaining > spin) {
+                Thread.sleep((remaining - spin) / 1_000_000L)
             } else {
                 Thread.onSpinWait()
             }

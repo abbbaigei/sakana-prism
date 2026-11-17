@@ -315,41 +315,19 @@ private fun SpectrumPanel(
     metrics: RenderMetrics,
     modifier: Modifier,
 ) {
-    val bars = SpectrumLayout.aggregateBars(controller.bands, barCount)
     val textMeasurer = rememberTextMeasurer()
     // Read once outside the draw scope: CompositionLocal access is not allowed inside Canvas.
     val axisTextColor = LocalHostTokens.current.onSurfaceVariant
-    // The waterfall needs a steady time base: sample at ~30 Hz instead of once per
-    // recomposition, otherwise the slab depth would depend on the refresh rate.
+    // The waterfall needs a steady time base: sample at ~30 Hz instead of once per frame,
+    // otherwise the slab depth would depend on the refresh rate.
     val history = remember(barCount) { ArrayDeque<FloatArray>() }
     val lastSampleAt = remember { longArrayOf(0L) }
-    if (mode == GraphMode.WATERFALL) {
-        val sampledAt = System.nanoTime()
-        if (sampledAt - lastSampleAt[0] >= 33_000_000L) {
-            lastSampleAt[0] = sampledAt
-            if (history.size >= SPECTROGRAM_ROWS) history.removeLast()
-            history.addFirst(bars)
-        }
-    }
     val brush = remember(palette) { Brush.horizontalGradient(palette.spectrum) }
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
     val peakPath = remember { Path() }
     val lastPeakAt = remember { longArrayOf(0L) }
     val peaks = remember(barCount) { FloatArray(barCount) }
-    // Peak tracking only exists for the two modes that draw peak markers, and it falls on
-    // wall-clock time so the release speed does not change with the refresh rate.
-    if (mode == GraphMode.BARS || mode == GraphMode.LINE) {
-        val nowNs = System.nanoTime()
-        val lastNs = lastPeakAt[0]
-        lastPeakAt[0] = nowNs
-        val dt = if (lastNs == 0L) 0f else ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.25f)
-        val fall = 0.42f * dt
-        for (i in peaks.indices) {
-            peaks[i] = if (animations) max(bars.getOrElse(i) { 0f }, peaks[i] - fall)
-            else bars.getOrElse(i) { 0f }
-        }
-    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -366,6 +344,28 @@ private fun SpectrumPanel(
             Canvas(Modifier.fillMaxWidth().weight(1f)) {
                 val drawStarted = System.nanoTime()
                 metrics.recordFrame(drawStarted)
+                // Deferred reads: sampling the band state here repaints this canvas instead
+                // of recomposing the whole panel (text, layout, gradients) every frame.
+                val bars = SpectrumLayout.aggregateBars(controller.bands, barCount)
+                if (mode == GraphMode.WATERFALL) {
+                    val sampledAt = System.nanoTime()
+                    if (sampledAt - lastSampleAt[0] >= 33_000_000L) {
+                        lastSampleAt[0] = sampledAt
+                        if (history.size >= SPECTROGRAM_ROWS) history.removeLast()
+                        history.addFirst(bars)
+                    }
+                }
+                if (mode == GraphMode.BARS || mode == GraphMode.LINE) {
+                    val nowNs = System.nanoTime()
+                    val lastNs = lastPeakAt[0]
+                    lastPeakAt[0] = nowNs
+                    val dt = if (lastNs == 0L) 0f else ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.25f)
+                    val fall = 0.42f * dt
+                    for (i in peaks.indices) {
+                        peaks[i] = if (animations) max(bars.getOrElse(i) { 0f }, peaks[i] - fall)
+                        else bars.getOrElse(i) { 0f }
+                    }
+                }
                 val w = size.width
                 val h = size.height
                 val left = 42.dp.toPx()

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "dev.sakana.spw"
-version = "0.6.17"
+version = "0.6.18"
 
 kotlin {
     jvmToolchain(25)

@@ -194,6 +194,8 @@ fun <T> SegmentedControl(
     modifier: Modifier = Modifier,
     /** Page-level tabs are one step larger and semi-bold. */
     emphasized: Boolean = false,
+    /** Force equal widths even for a short option list (used by the 5-step frame rate picker). */
+    fill: Boolean = false,
 ) {
     val segmentHeight = if (emphasized) 32.dp else 28.dp
     val textStyle = if (emphasized) Type.numeric.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 14.sp) else Type.caption
@@ -230,7 +232,7 @@ fun <T> SegmentedControl(
                     .background(tokens.accent.copy(alpha = 0.16f)),
             )
         }
-        val fill = options.size >= 4
+        val fill = fill || options.size >= 4
         Row(
             modifier = if (fill) Modifier.fillMaxWidth() else Modifier,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
