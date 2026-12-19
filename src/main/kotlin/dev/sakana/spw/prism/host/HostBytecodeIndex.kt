@@ -18,8 +18,17 @@ data class HostMethod(val owner: String, val name: String, val descriptor: Strin
 }
 
 data class HostField(val owner: String, val name: String, val descriptor: String)
-data class HostMethodBody(val method: HostMethod, val access: Int,
-    val calls: List<HostMethod>, val fields: List<HostField>) {
+data class HostMethodBody(
+    val method: HostMethod,
+    val access: Int,
+    val calls: List<HostMethod>,
+    val fields: List<HostField>,
+    /**
+     * Compose source-trace constants relevant to structural discovery. Only the debug
+     * caption trace is kept so indexing does not retain every string literal in the host.
+     */
+    val debugCaptionTraces: List<String> = emptyList(),
+) {
     val isStatic: Boolean get() = access and Opcodes.ACC_STATIC != 0
     val isPublic: Boolean get() = access and Opcodes.ACC_PUBLIC != 0
 }
@@ -51,7 +60,8 @@ class HostBytecodeIndex(val methods: List<HostMethodBody>, val fields: List<Host
                         signature: String?, exceptions: Array<out String>?): MethodVisitor {
                         val calls = mutableListOf<HostMethod>()
                         val reads = mutableListOf<HostField>()
-                        methods += HostMethodBody(HostMethod(owner, name, descriptor), access, calls, reads)
+                        val traces = mutableListOf<String>()
+                        methods += HostMethodBody(HostMethod(owner, name, descriptor), access, calls, reads, traces)
                         return object : MethodVisitor(Opcodes.ASM9) {
                             override fun visitMethodInsn(opcode: Int, owner: String, name: String,
                                 descriptor: String, isInterface: Boolean) {
@@ -60,6 +70,9 @@ class HostBytecodeIndex(val methods: List<HostMethodBody>, val fields: List<Host
                             override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) {
                                 if (opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC)
                                     reads += HostField(owner, name, descriptor)
+                            }
+                            override fun visitLdcInsn(value: Any?) {
+                                if (value is String && value.contains("DebugCaptionButton")) traces += value
                             }
                         }
                     }

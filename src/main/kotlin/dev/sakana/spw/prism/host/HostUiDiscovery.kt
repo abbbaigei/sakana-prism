@@ -107,10 +107,14 @@ object HostUiDiscovery {
             it.owner != "androidx/compose/runtime/ComposerKt" }
         val position = entries.indexOf(quick)
         check(position > 0) { "Caption predecessor missing" }
-        // Hook the last zero-argument composable before Quick. This is the debug entry
-        // in the inspected hosts, whose release build may deliberately render nothing.
-        val predecessor = entries[position - 1]
-        return HostCaptionTargets(site(index, predecessor).also { check(it.caller == quickSite.caller) }, control)
+        // Anchor on the debug caption composable: it renders nothing in release builds and is
+        // called unconditionally, so an after-hook lands in the visible row. Hosts before
+        // 1.20 had it directly before Quick, but newer builds insert extra controls in
+        // between, so locate it by its Compose trace instead of by position.
+        val anchor = entries.take(position).firstOrNull { entry ->
+            index.body(entry)?.debugCaptionTraces?.isNotEmpty() == true
+        } ?: entries[position - 1]
+        return HostCaptionTargets(site(index, anchor).also { check(it.caller == quickSite.caller) }, control)
     }
 
     private fun theme(index: HostBytecodeIndex, captionOwner: String): HostThemeTargets {
